@@ -1,0 +1,21 @@
+{
+  "name": "@agentpayhub/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AgentPayHub smart contracts (AgentRegistry, ReputationRegistry, PaymentEscrow) for Avalanche Fuji",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "deploy:fuji": "hardhat run scripts/deploy.ts --network fuji",
+    "deploy:local": "hardhat run scripts/deploy.ts --network hardhat",
+    "seed:fuji": "hardhat run scripts/seed-agents.ts --network fuji",
+    "node": "hardhat node",
+    "clean": "hardhat clean"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "dotenv": "^16.4.5",
+    "hardhat": "^2.22.10",
+    "typescript": "^5.5.4"
+  }
+}

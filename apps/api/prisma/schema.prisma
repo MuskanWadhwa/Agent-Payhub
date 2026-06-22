@@ -1,0 +1,306 @@
+// AgentPayHub — Prisma schema
+// Database: PostgreSQL
+// ORM: Prisma 5+
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ──────────────────────────────────────────────────────────────
+// ENUMS
+// ──────────────────────────────────────────────────────────────
+
+enum TaskStatus {
+  PENDING
+  DECOMPOSING
+  DISCOVERING
+  EXECUTING
+  VALIDATING
+  PAYING
+  COMPLETED
+  FAILED
+}
+
+enum SubtaskStatus {
+  PENDING
+  ASSIGNED
+  RUNNING
+  SUBMITTED
+  VALIDATED
+  REJECTED
+  PAID
+  FAILED
+}
+
+enum AgentRole {
+  LEAD
+  SPECIALIST
+  VALIDATOR
+}
+
+enum AgentStatus {
+  ACTIVE
+  BUSY
+  OFFLINE
+  SUSPENDED
+}
+
+enum ValidationVerdict {
+  PASS
+  FAIL
+  PARTIAL
+}
+
+enum PaymentStatus {
+  REQUIRED
+  PENDING
+  VERIFIED
+  SETTLED
+  FAILED
+  REFUNDED
+}
+
+enum ActivityType {
+  TASK_CREATED
+  TASK_DECOMPOSED
+  AGENT_DISCOVERED
+  AGENT_SELECTED
+  SUBTASK_ASSIGNED
+  SUBTASK_EXECUTED
+  VALIDATION_RUN
+  PAYMENT_SETTLED
+  REPUTATION_UPDATED
+  TASK_COMPLETED
+  TASK_FAILED
+  ERROR
+}
+
+// ──────────────────────────────────────────────────────────────
+// MODELS
+// ──────────────────────────────────────────────────────────────
+
+model User {
+  id            String   @id @default(uuid())
+  walletAddress String   @unique
+  email         String?  @unique
+  displayName   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  tasks Task[]
+
+  @@index([walletAddress])
+  @@map("users")
+}
+
+model Agent {
+  id              String      @id @default(uuid())
+  // On-chain identity (ERC-8004 agent id + payout wallet)
+  onchainId       BigInt?     @unique
+  walletAddress   String      @unique
+  name            String
+  role            AgentRole   @default(SPECIALIST)
+  status          AgentStatus @default(ACTIVE)
+  description     String?
+  // Capabilities used for discovery/matching
+  skills          String[]    @default([])
+  // Pricing in USDC base units (6 decimals) per subtask
+  pricePerTask    BigInt      @default(0)
+  // Endpoint the orchestrator calls to dispatch work (optional for in-process)
+  endpointUrl     String?
+  model           String?     @default("gemini-2.5-flash")
+  // Denormalized reputation snapshot (source of truth is on-chain)
+  reputationScore Int         @default(0)
+  totalJobs       Int         @default(0)
+  successfulJobs  Int         @default(0)
+  totalEarned     BigInt      @default(0)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  subtasks        Subtask[]
+  validations     Validation[]    @relation("ValidatorAgent")
+  reputationLogs  ReputationLog[]
+  payments        Payment[]
+  discoveries     Discovery[]
+
+  @@index([role])
+  @@index([status])
+  @@index([reputationScore])
+  @@index([skills])
+  @@map("agents")
+}
+
+model Task {
+  id            String     @id @default(uuid())
+  userId        String?
+  title         String
+  prompt        String
+  status        TaskStatus @default(PENDING)
+  // Total budget the user authorized, USDC base units (6 decimals)
+  budget        BigInt     @default(0)
+  totalCost     BigInt     @default(0)
+  // Final aggregated result returned to the user
+  result        String?
+  error         String?
+  // LangGraph run/thread id for tracing
+  threadId      String?    @unique
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  completedAt   DateTime?
+
+  user        User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  subtasks    Subtask[]
+  activities  Activity[]
+  payments    Payment[]
+  discoveries Discovery[]
+
+  @@index([status])
+  @@index([userId])
+  @@index([createdAt])
+  @@map("tasks")
+}
+
+model Subtask {
+  id           String        @id @default(uuid())
+  taskId       String
+  agentId      String?
+  // Order in the decomposition plan
+  index        Int           @default(0)
+  title        String
+  description  String
+  requiredSkills String[]    @default([])
+  status       SubtaskStatus @default(PENDING)
+  // Specialist output
+  output       String?
+  // Quoted price for this subtask, USDC base units (6 decimals)
+  price        BigInt        @default(0)
+  // Dependencies on other subtasks (by id) for ordered execution
+  dependsOn    String[]      @default([])
+  attempts     Int           @default(0)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  task        Task         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  agent       Agent?       @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  validations Validation[]
+  payment     Payment?
+
+  @@index([taskId])
+  @@index([agentId])
+  @@index([status])
+  @@map("subtasks")
+}
+
+model Validation {
+  id            String            @id @default(uuid())
+  subtaskId     String
+  validatorId   String?
+  verdict       ValidationVerdict
+  // 0-100 quality score produced by the validation agent
+  score         Int               @default(0)
+  feedback      String?
+  // Raw structured validation payload (criteria, reasoning)
+  details       Json?
+  createdAt     DateTime          @default(now())
+
+  subtask   Subtask @relation(fields: [subtaskId], references: [id], onDelete: Cascade)
+  validator Agent?  @relation("ValidatorAgent", fields: [validatorId], references: [id], onDelete: SetNull)
+
+  @@index([subtaskId])
+  @@index([validatorId])
+  @@map("validations")
+}
+
+model Payment {
+  id            String        @id @default(uuid())
+  taskId        String
+  subtaskId     String?       @unique
+  agentId       String
+  // USDC base units (6 decimals)
+  amount        BigInt
+  status        PaymentStatus @default(REQUIRED)
+  // x402 protocol fields
+  scheme        String        @default("exact")
+  network       String        @default("avalanche-fuji")
+  asset         String        // USDC token address
+  payTo         String        // recipient (agent) wallet
+  nonce         String?       @unique
+  // Settlement evidence
+  txHash        String?       @unique
+  payerSignature String?
+  facilitatorRef String?
+  createdAt     DateTime      @default(now())
+  settledAt     DateTime?
+
+  task    Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  subtask Subtask? @relation(fields: [subtaskId], references: [id], onDelete: SetNull)
+  agent   Agent    @relation(fields: [agentId], references: [id], onDelete: Restrict)
+
+  @@index([taskId])
+  @@index([agentId])
+  @@index([status])
+  @@map("payments")
+}
+
+model ReputationLog {
+  id          String   @id @default(uuid())
+  agentId     String
+  subtaskId   String?
+  // Score change applied (positive or negative)
+  delta       Int
+  scoreAfter  Int
+  reason      String
+  // On-chain ERC-8004 feedback tx (if mirrored)
+  txHash      String?
+  createdAt   DateTime @default(now())
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([createdAt])
+  @@map("reputation_logs")
+}
+
+// Snapshot of agents surfaced during the discovery phase for a task,
+// with the lead agent's matching/selection metadata.
+model Discovery {
+  id          String   @id @default(uuid())
+  taskId      String
+  agentId     String
+  // Whether the lead agent selected this candidate
+  selected    Boolean  @default(false)
+  // Match score computed from skills + reputation
+  matchScore  Int      @default(0)
+  reason      String?
+  createdAt   DateTime @default(now())
+
+  task  Task  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, agentId])
+  @@index([taskId])
+  @@map("discoveries")
+}
+
+// Append-only event stream powering the live dashboard.
+model Activity {
+  id        String       @id @default(uuid())
+  taskId    String?
+  type      ActivityType
+  message   String
+  // Arbitrary structured payload (agent id, scores, tx hashes, etc.)
+  metadata  Json?
+  createdAt DateTime     @default(now())
+
+  task Task? @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([type])
+  @@index([createdAt])
+  @@map("activities")
+}

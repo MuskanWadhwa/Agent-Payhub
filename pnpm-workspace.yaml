@@ -1,0 +1,5 @@
+# Optional: use with pnpm instead of npm workspaces.
+# (The repo defaults to npm workspaces — see the root package.json.)
+packages:
+  - "apps/*"
+  - "packages/*"

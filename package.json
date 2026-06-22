@@ -1,0 +1,28 @@
+{
+  "name": "agentpayhub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AgentPayHub — autonomous AI agent marketplace with x402 payments and ERC-8004 reputation on Avalanche Fuji",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @agentpayhub/api & npm run dev --workspace @agentpayhub/web",
+    "dev:api": "npm run dev --workspace @agentpayhub/api",
+    "dev:web": "npm run dev --workspace @agentpayhub/web",
+    "build": "npm run build --workspace @agentpayhub/api && npm run build --workspace @agentpayhub/web",
+    "contracts:compile": "npm run compile --workspace @agentpayhub/contracts",
+    "contracts:test": "npm run test --workspace @agentpayhub/contracts",
+    "contracts:deploy": "npm run deploy:fuji --workspace @agentpayhub/contracts",
+    "contracts:seed": "npm run seed:fuji --workspace @agentpayhub/contracts",
+    "db:generate": "npm run prisma:generate --workspace @agentpayhub/api",
+    "db:migrate": "npm run prisma:migrate --workspace @agentpayhub/api",
+    "db:seed": "npm run db:seed --workspace @agentpayhub/api",
+    "db:studio": "npm run prisma:studio --workspace @agentpayhub/api",
+    "typecheck": "npm run typecheck --workspace @agentpayhub/api && npm run typecheck --workspace @agentpayhub/web"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
